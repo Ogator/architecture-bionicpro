@@ -157,6 +157,67 @@
         "config": {}
       }
     ],
+    "identityProviders": [
+      {
+        "alias": "yandex",
+        "displayName": "Яндекс ID",
+        "providerId": "yandex",
+        "enabled": true,
+        "updateProfileFirstLoginMode": "on",
+        "trustEmail": true,
+        "storeToken": false,
+        "addReadTokenRoleOnCreate": false,
+        "authenticateByDefault": false,
+        "linkOnly": false,
+        "firstBrokerLoginFlowAlias": "first broker login",
+        "config": {
+          "clientId": "e6273249fe994d5aa946e73d5e4b90ea",
+          "clientSecret": "d4d28df8f26140f482215b324a15738d"
+        }
+      }
+    ],
+    "identityProviderMappers": [
+      {
+        "name": "yandex-username-mapper",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "claim": "login",
+          "user.attribute": "username",
+          "syncMode": "INHERIT"
+        }
+      },
+      {
+        "name": "yandex-email-mapper",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "claim": "default_email",
+          "user.attribute": "email",
+          "syncMode": "INHERIT"
+        }
+      },
+      {
+        "name": "yandex-firstname-mapper",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "claim": "first_name",
+          "user.attribute": "firstName",
+          "syncMode": "INHERIT"
+        }
+      },
+      {
+        "name": "yandex-lastname-mapper",
+        "identityProviderAlias": "yandex",
+        "identityProviderMapper": "oidc-user-attribute-idp-mapper",
+        "config": {
+          "claim": "last_name",
+          "user.attribute": "lastName",
+          "syncMode": "INHERIT"
+        }
+      }
+    ],
     "authenticationFlows": [
       {
         "alias": "browser",

@@ -38,6 +38,7 @@
 ### 1. Keycloak
 Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
 
+- **Image**: `playaru/keycloak-russian:21.1.2` (кастомный образ с российскими OAuth провайдерами)
 - **URL**: http://localhost:8080
 - **Admin Console**: http://localhost:8080/admin
   - Username: `admin`
@@ -46,6 +47,9 @@ Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
 - **Client**: `reports-frontend` (Public, PKCE enabled)
 - **User Federation**: LDAP integration для внешних пользователей
 - **MFA**: OTP (TOTP) обязателен для всех пользователей
+- **Identity Brokering**: Яндекс ID OAuth 2.0 интеграция
+
+**Примечание**: Стандартный Keycloak OIDC провайдер не подходит для Яндекс OAuth, т.к. принудительно добавляет `openid` scope, который Яндекс не поддерживает. Используется кастомный образ [keycloak-russian-providers](https://github.com/playa-ru/keycloak-russian-providers) с нативным провайдером для Яндекса.
 
 ### 2. OpenLDAP
 LDAP сервер для хранения пользователей и групп представительства.
@@ -234,6 +238,7 @@ docker-compose up -d --force-recreate <service-name>
 - **Secure Cookies** - HTTPS only в production
 - **MFA (OTP)** - обязательная двухфакторная аутентификация через TOTP
 - **LDAP Integration** - централизованное управление пользователями
+- **Identity Brokering** - федерация с внешними IdP (Яндекс ID)
 
 ## Production Checklist
 
