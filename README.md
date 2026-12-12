@@ -45,6 +45,7 @@ Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
 - **Realm**: `reports-realm`
 - **Client**: `reports-frontend` (Public, PKCE enabled)
 - **User Federation**: LDAP integration для внешних пользователей
+- **MFA**: OTP (TOTP) обязателен для всех пользователей
 
 ### 2. OpenLDAP
 LDAP сервер для хранения пользователей и групп представительства.
@@ -231,6 +232,8 @@ docker-compose up -d --force-recreate <service-name>
 - **Auto Token Refresh** - прозрачное обновление токенов
 - **Redis TTL** - автоматическое удаление истекших сессий
 - **Secure Cookies** - HTTPS only в production
+- **MFA (OTP)** - обязательная двухфакторная аутентификация через TOTP
+- **LDAP Integration** - централизованное управление пользователями
 
 ## Production Checklist
 
