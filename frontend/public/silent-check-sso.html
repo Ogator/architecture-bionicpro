@@ -5,6 +5,26 @@
 </head>
 <body>
     <script>
+        /**
+         * Silent SSO Check для Keycloak
+         *
+         * Эта страница загружается в скрытом iframe для проверки наличия активной
+         * SSO сессии в Keycloak без перезагрузки основной страницы приложения.
+         *
+         * Процесс:
+         * 1. Keycloak.js создает невидимый iframe с этой страницей
+         * 2. Keycloak делает redirect на свой auth endpoint для проверки сессии
+         * 3. Если SSO сессия активна, Keycloak редиректит обратно с authorization code
+         * 4. Эта страница отправляет полный URL (с code) родительскому окну через postMessage
+         * 5. Keycloak.js в родительском окне обрабатывает code и получает токены
+         *
+         * location.href включает query параметры:
+         * - С сессией: ?code=xxx&state=yyy
+         * - Без сессии: без параметров
+         *
+         * location.origin - проверка безопасности, чтобы сообщение получило только
+         * приложение с того же origin
+         */
         parent.postMessage(location.href, location.origin);
     </script>
 </body>
