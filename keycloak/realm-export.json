@@ -114,7 +114,10 @@
         "clientId": "reports-frontend",
         "enabled": true,
         "publicClient": true,
-        "redirectUris": ["http://localhost:3000/*"],
+        "redirectUris": [
+          "http://localhost:3000/*",
+          "http://localhost:3000/callback"
+        ],
         "webOrigins": ["http://localhost:3000"],
         "directAccessGrantsEnabled": false,
         "standardFlowEnabled": true,
