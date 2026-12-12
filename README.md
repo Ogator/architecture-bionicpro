@@ -44,8 +44,20 @@ Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
   - Password: `admin`
 - **Realm**: `reports-realm`
 - **Client**: `reports-frontend` (Public, PKCE enabled)
+- **User Federation**: LDAP integration для внешних пользователей
 
-### 2. bionicpro-auth
+### 2. OpenLDAP
+LDAP сервер для хранения пользователей и групп представительства.
+
+- **Port**: 389 (LDAP), 636 (LDAPS)
+- **Base DN**: `dc=example,dc=com`
+- **Admin DN**: `cn=admin,dc=example,dc=com`
+- **Admin Password**: `admin`
+- **Structure**:
+  - `ou=People` - пользователи
+  - `ou=Groups` - группы/роли
+
+### 3. bionicpro-auth
 FastAPI сервис для управления аутентификацией и сессиями.
 
 - **URL**: http://localhost:8000
@@ -55,13 +67,13 @@ FastAPI сервис для управления аутентификацией 
   - `GET /auth/me` - текущий пользователь
   - `POST /auth/logout` - выход
 
-### 3. Redis
+### 4. Redis
 Хранилище для сессий с автоматическим TTL.
 
 - **Port**: 6390 (внешний)
 - **TTL**: session = 1 час, access_token = 2 мин
 
-### 4. Frontend
+### 5. Frontend
 React приложение с TypeScript.
 
 - **URL**: http://localhost:3000
@@ -137,6 +149,8 @@ REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 
 ## Тестовые пользователи
 
+### Локальные пользователи (Keycloak)
+
 | Username    | Password      | Role           |
 |-------------|---------------|----------------|
 | user1       | password123   | user           |
@@ -145,6 +159,14 @@ REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 | prothetic1  | prothetic123  | prothetic_user |
 | prothetic2  | prothetic123  | prothetic_user |
 | prothetic3  | prothetic123  | prothetic_user |
+
+### LDAP пользователи (OpenLDAP)
+
+| Username     | Password | Group          |
+|--------------|----------|----------------|
+| john.doe     | password | prothetic_user |
+| jane.smith   | password | user           |
+| alex.johnson | password | prothetic_user |
 
 ## Настройка Keycloak
 

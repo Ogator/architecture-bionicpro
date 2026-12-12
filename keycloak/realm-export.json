@@ -130,8 +130,111 @@
         "clientId": "reports-api",
         "enabled": true,
         "clientAuthenticatorType": "client-secret",
-        "secret": "oNwoLQdvJAvRcL89SydqCWCe5ry1jMgq", 
+        "secret": "oNwoLQdvJAvRcL89SydqCWCe5ry1jMgq",
         "bearerOnly": true
       }
-    ]
+    ],
+    "components": {
+      "org.keycloak.storage.UserStorageProvider": [
+        {
+          "name": "ldap-provider",
+          "providerId": "ldap",
+          "subComponents": {
+            "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
+              {
+                "name": "username",
+                "providerId": "user-attribute-ldap-mapper",
+                "subComponents": {},
+                "config": {
+                  "ldap.attribute": ["uid"],
+                  "is.mandatory.in.ldap": ["true"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["false"],
+                  "user.model.attribute": ["username"]
+                }
+              },
+              {
+                "name": "first name",
+                "providerId": "user-attribute-ldap-mapper",
+                "subComponents": {},
+                "config": {
+                  "ldap.attribute": ["cn"],
+                  "is.mandatory.in.ldap": ["true"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["true"],
+                  "user.model.attribute": ["firstName"]
+                }
+              },
+              {
+                "name": "last name",
+                "providerId": "user-attribute-ldap-mapper",
+                "subComponents": {},
+                "config": {
+                  "ldap.attribute": ["sn"],
+                  "is.mandatory.in.ldap": ["true"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["true"],
+                  "user.model.attribute": ["lastName"]
+                }
+              },
+              {
+                "name": "email",
+                "providerId": "user-attribute-ldap-mapper",
+                "subComponents": {},
+                "config": {
+                  "ldap.attribute": ["mail"],
+                  "is.mandatory.in.ldap": ["false"],
+                  "read.only": ["true"],
+                  "always.read.value.from.ldap": ["false"],
+                  "user.model.attribute": ["email"]
+                }
+              },
+              {
+                "name": "group",
+                "providerId": "group-ldap-mapper",
+                "subComponents": {},
+                "config": {
+                  "membership.attribute.type": ["DN"],
+                  "group.name.ldap.attribute": ["cn"],
+                  "membership.user.ldap.attribute": ["uid"],
+                  "groups.dn": ["ou=Groups,dc=example,dc=com"],
+                  "mode": ["READ_ONLY"],
+                  "user.roles.retrieve.strategy": ["LOAD_GROUPS_BY_MEMBER_ATTRIBUTE"],
+                  "membership.ldap.attribute": ["member"],
+                  "group.object.classes": ["groupOfNames"],
+                  "preserve.group.inheritance": ["true"],
+                  "drop.non.existing.groups.during.sync": ["false"],
+                  "groups.path": ["/"]
+                }
+              }
+            ]
+          },
+          "config": {
+            "pagination": ["true"],
+            "fullSyncPeriod": ["-1"],
+            "connectionPooling": ["true"],
+            "cachePolicy": ["DEFAULT"],
+            "batchSizeForSync": ["1000"],
+            "editMode": ["READ_ONLY"],
+            "importEnabled": ["true"],
+            "syncRegistrations": ["false"],
+            "vendor": ["other"],
+            "usernameLDAPAttribute": ["uid"],
+            "rdnLDAPAttribute": ["uid"],
+            "uuidLDAPAttribute": ["entryUUID"],
+            "userObjectClasses": ["inetOrgPerson, organizationalPerson"],
+            "connectionUrl": ["ldap://openldap:389"],
+            "usersDn": ["ou=People,dc=example,dc=com"],
+            "authType": ["simple"],
+            "bindDn": ["cn=admin,dc=example,dc=com"],
+            "bindCredential": ["admin"],
+            "searchScope": ["1"],
+            "useTruststoreSpi": ["ldapsOnly"],
+            "trustEmail": ["false"],
+            "priority": ["0"],
+            "enabled": ["true"]
+          }
+        }
+      ]
+    }
   }
