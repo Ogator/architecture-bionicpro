@@ -1,12 +1,12 @@
-# BionicPRO Architecture - Задание 1
+# BionicPRO Architecture
 
-Реализация безопасной аутентификации с использованием Keycloak, PKCE flow и session-based архитектуры.
+Микросервисная архитектура для системы управления протезированием с безопасной аутентификацией через Keycloak.
 
 ## Архитектура
 
 ```
 ┌──────────────┐
-│   Frontend   │ (React, NO tokens)
+│   Frontend   │ (React)
 │              │
 │  Session     │
 │  Cookie Only │
@@ -24,145 +24,109 @@
       │      │
       │      └──────► Redis (Sessions)
       │
-      └──────► Keycloak (Identity Provider)
+      ▼
+┌──────────────┐
+│   Keycloak   │ (Identity Provider)
+│              │
+│ - OIDC/OAuth │
+│ - PKCE       │
+└──────────────┘
 ```
 
 ## Компоненты
 
-1. **Frontend** (React) - порт 3000
-   - PKCE flow без прямой работы с токенами
-   - Session cookie для аутентификации
+### 1. Keycloak
+Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
 
-2. **bionicpro-auth** (FastAPI) - порт 8000
-   - Обмен PKCE code на токены
-   - Хранение токенов в Redis
-   - Автоматический refresh токенов
-   - Session rotation
+- **URL**: http://localhost:8080
+- **Admin Console**: http://localhost:8080/admin
+  - Username: `admin`
+  - Password: `admin`
+- **Realm**: `reports-realm`
+- **Client**: `reports-frontend` (Public, PKCE enabled)
 
-3. **Keycloak** - порт 8080
-   - Identity Provider
-   - PKCE validation
-   - User management
+### 2. bionicpro-auth
+FastAPI сервис для управления аутентификацией и сессиями.
 
-4. **Redis** - порт 6390
-   - Session storage
-   - Token storage
+- **URL**: http://localhost:8000
+- **Endpoints**:
+  - `GET /auth/health` - health check
+  - `POST /auth/callback` - OAuth callback (PKCE)
+  - `GET /auth/me` - текущий пользователь
+  - `POST /auth/logout` - выход
 
-5. **PostgreSQL** - порт 5433
-   - Keycloak database
+### 3. Redis
+Хранилище для сессий с автоматическим TTL.
+
+- **Port**: 6390 (внешний)
+- **TTL**: session = 1 час, access_token = 2 мин
+
+### 4. Frontend
+React приложение с TypeScript.
+
+- **URL**: http://localhost:3000
+- **Аутентификация**: PKCE flow через bionicpro-auth
+- **Tokens**: НЕ хранятся во фронтенде
 
 ## Быстрый старт
 
-### 1. Запуск всех сервисов:
+### Требования
+- Docker
+- Docker Compose
+
+### Запуск
 
 ```bash
+# Клонировать репозиторий
+git clone <repository-url>
+cd architecture-bionicpro
+
+# Запустить все сервисы
 docker-compose up -d
-```
 
-Это запустит:
-- Keycloak (http://localhost:8080)
-- bionicpro-auth (http://localhost:8000)
-- Redis (localhost:6390)
-- Frontend (http://localhost:3000)
-
-### 2. Проверка статуса:
-
-```bash
+# Проверить статус
 docker-compose ps
 ```
 
-Все сервисы должны быть в состоянии "Up".
-
-### 3. Первый вход:
-
-1. Откройте http://localhost:3000
-2. Нажмите "Login"
-3. Войдите с тестовым пользователем:
-   - Username: `testuser`
-   - Password: `testpassword`
-
-## Тестирование
-
-### Проверка PKCE flow:
-
-1. Откройте DevTools → Network
-2. Нажмите "Login"
-3. Найдите запрос к Keycloak `/auth`:
-   ```
-   code_challenge: <base64url encoded>
-   code_challenge_method: S256
-   state: <random string>
-   ```
-4. После логина найдите POST `/auth/callback`:
-   ```json
-   {
-     "code": "...",
-     "code_verifier": "...",
-     "redirect_uri": "http://localhost:3000/callback"
-   }
-   ```
-5. Проверьте cookie в DevTools → Application → Cookies:
-   - `bionicpro_session` должна быть HttpOnly
-
-### Проверка безопасности токенов:
-
-```javascript
-// Откройте DevTools → Console
-document.cookie
-// НЕ должен показывать bionicpro_session (HttpOnly)
-
-localStorage.getItem('access_token')  // null
-sessionStorage.getItem('access_token') // null
-```
-
-**Токены нигде не доступны во фронтенде! ✅**
-
-### Проверка Redis сессий:
+### Проверка работоспособности
 
 ```bash
-# Подключиться к Redis
-docker-compose exec redis redis-cli
+# Keycloak
+curl http://localhost:8080
 
-# Показать все сессии
-KEYS session:*
+# bionicpro-auth
+curl http://localhost:8000/auth/health
 
-# Показать конкретную сессию
-GET session:<session_id>
-
-# Проверить TTL
-TTL session:<session_id>
+# Frontend
+open http://localhost:3000
 ```
-
-## API Documentation
-
-После запуска bionicpro-auth доступна интерактивная документация:
-- Swagger UI: http://localhost:8000/docs
-- ReDoc: http://localhost:8000/redoc
-
-### Основные endpoints:
-
-- `POST /auth/callback` - Обмен code на сессию (PKCE)
-- `GET /auth/session` - Информация о сессии
-- `GET /auth/me` - Информация о пользователе
-- `GET /auth/token` - Валидный access_token (для других сервисов)
-- `POST /auth/logout` - Выход
-
-## Keycloak Admin
-
-- URL: http://localhost:8080/admin
-- Username: `admin`
-- Password: `admin`
-
-### Настройки токенов:
-
-Realm Settings → Tokens:
-- Access Token Lifespan: **2 minutes**
-- SSO Session Idle: **1 hour**
-- SSO Session Max: **10 hours**
 
 ## Переменные окружения
 
-### Frontend (.env):
+### bionicpro-auth (.env)
+
+```env
+# Keycloak
+KEYCLOAK_SERVER_URL=http://keycloak:8080
+KEYCLOAK_REALM=reports-realm
+KEYCLOAK_CLIENT_ID=reports-frontend
+
+# Redis
+REDIS_HOST=redis
+REDIS_PORT=6379
+
+# Session
+SESSION_SECRET_KEY=your-secret-key-change-in-production
+SESSION_MAX_AGE=3600
+ACCESS_TOKEN_MAX_AGE=120
+
+# Security
+SECURE_COOKIES=false  # true в production (HTTPS only)
+FRONTEND_URL=http://localhost:3000
+```
+
+### Frontend (.env)
+
 ```env
 REACT_APP_AUTH_URL=http://localhost:8000
 REACT_APP_API_URL=http://localhost:8000
@@ -171,74 +135,103 @@ REACT_APP_KEYCLOAK_REALM=reports-realm
 REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 ```
 
-### bionicpro-auth (.env):
-```env
-KEYCLOAK_SERVER_URL=http://keycloak:8080
-KEYCLOAK_REALM=reports-realm
-KEYCLOAK_CLIENT_ID=reports-frontend
-REDIS_HOST=redis
-REDIS_PORT=6379
-FRONTEND_URL=http://localhost:3000
-SESSION_SECRET_KEY=your-secret-key-change-in-production
-SESSION_MAX_AGE=3600
-ACCESS_TOKEN_MAX_AGE=120
-SECURE_COOKIES=false
-```
+## Тестовые пользователи
+
+| Username    | Password      | Role           |
+|-------------|---------------|----------------|
+| user1       | password123   | user           |
+| user2       | password123   | user           |
+| admin1      | admin123      | administrator  |
+| prothetic1  | prothetic123  | prothetic_user |
+| prothetic2  | prothetic123  | prothetic_user |
+| prothetic3  | prothetic123  | prothetic_user |
+
+## Настройка Keycloak
+
+### Доступ к Admin Console
+1. Открыть http://localhost:8080/admin
+2. Логин: `admin` / `admin`
+3. Выбрать realm: `reports-realm`
+
+### Настройки токенов
+Realm Settings → Tokens:
+- **Access Token Lifespan**: 2 minutes
+- **SSO Session Idle**: 1 hour
+- **SSO Session Max**: 10 hours
+
+### Client настройки
+Clients → `reports-frontend`:
+- **Access Type**: public
+- **Valid Redirect URIs**: `http://localhost:3000/*`
+- **Web Origins**: `http://localhost:3000`
+- **PKCE Code Challenge Method**: S256
 
 ## Остановка и очистка
 
 ```bash
-# Остановить все сервисы
+# Остановить сервисы
 docker-compose down
 
 # Остановить и удалить volumes (очистка данных)
 docker-compose down -v
+
+# Пересоздать конкретный сервис
+docker-compose up -d --force-recreate <service-name>
 ```
 
 ## Troubleshooting
 
-### Frontend не подключается к bionicpro-auth:
-- Проверьте `REACT_APP_AUTH_URL` в переменных окружения
-- Убедитесь что bionicpro-auth запущен: `docker-compose ps`
+### Frontend не подключается к bionicpro-auth
+- Проверьте `REACT_APP_AUTH_URL` в `.env`
+- Убедитесь что bionicpro-auth запущен: `docker-compose ps bionicpro-auth`
+- Проверьте логи: `docker-compose logs bionicpro-auth`
 
-### Keycloak возвращает ошибку redirect_uri:
-- Проверьте что в Keycloak настроен `http://localhost:3000/callback` в Valid Redirect URIs
-- Пересоздайте контейнер: `docker-compose up -d --force-recreate keycloak`
+### Keycloak возвращает ошибку redirect_uri
+- Проверьте Valid Redirect URIs в Keycloak client settings
+- Должно быть: `http://localhost:3000/*` и `http://localhost:3000/callback`
 
-### Redis connection refused:
-- Проверьте что Redis запущен: `docker-compose ps redis`
-- Проверьте что порт 6390 не занят: `lsof -i :6390`
+### Redis connection refused
+- Проверьте статус: `docker-compose ps redis`
+- Проверьте порт: `lsof -i :6390`
 
-### Session cookie не устанавливается:
+### Session cookie не устанавливается
 - Проверьте что frontend и bionicpro-auth на одном домене (оба localhost)
 - Проверьте CORS настройки в bionicpro-auth
-
-## Задачи
-
-- [x] Задача 1: Настройка Keycloak
-- [x] Задача 2: PKCE реализация
-- [x] Задача 3: Сервис bionicpro-auth + обновление фронтенда
-
-Подробная документация по каждой задаче в директории `Task1/`.
+- В DevTools → Application → Cookies проверьте наличие `bionicpro_session`
 
 ## Security Features
 
-✅ **PKCE** - Защита от перехвата authorization code  
-✅ **HTTP-only Cookies** - Защита от XSS  
-✅ **SameSite=Lax** - Защита от CSRF  
-✅ **Session Rotation** - Защита от session fixation  
-✅ **State Parameter** - CSRF защита при auth flow  
-✅ **Secure Cookies** - HTTPS only в production  
-✅ **Auto Token Refresh** - Прозрачное обновление токенов  
-✅ **Redis TTL** - Автоматическое удаление истекших сессий  
+- **PKCE (Proof Key for Code Exchange)** - защита от перехвата authorization code
+- **HTTP-only Cookies** - защита от XSS атак
+- **SameSite=Lax** - защита от CSRF атак
+- **Session Rotation** - защита от session fixation
+- **State Parameter** - дополнительная CSRF защита
+- **Auto Token Refresh** - прозрачное обновление токенов
+- **Redis TTL** - автоматическое удаление истекших сессий
+- **Secure Cookies** - HTTPS only в production
 
-## Следующие шаги
+## Production Checklist
 
-Для production deployment:
-1. Измените `SESSION_SECRET_KEY` на случайную строку
-2. Установите `SECURE_COOKIES=true`
-3. Настройте `REDIS_PASSWORD`
-4. Используйте Redis Cluster для HA
-5. Настройте HTTPS
-6. Добавьте rate limiting
-7. Настройте мониторинг и логирование
+Перед развертыванием в production:
+
+- [ ] Измените `SESSION_SECRET_KEY` на случайную строку
+- [ ] Установите `SECURE_COOKIES=true`
+- [ ] Настройте `REDIS_PASSWORD`
+- [ ] Используйте Redis Cluster для высокой доступности
+- [ ] Настройте HTTPS для всех сервисов
+- [ ] Добавьте rate limiting
+- [ ] Настройте мониторинг (Prometheus, Grafana)
+- [ ] Настройте централизованное логирование
+- [ ] Включите JWT signature verification
+- [ ] Настройте backup для Redis
+- [ ] Измените Keycloak admin credentials
+
+## Технологии
+
+- **Keycloak 21.1** - Identity Provider
+- **FastAPI 0.104** - Python web framework
+- **Redis 7** - In-memory data store
+- **React 18** - Frontend framework
+- **TypeScript** - Type-safe JavaScript
+- **PostgreSQL 14** - Keycloak database
+- **Docker** - Containerization
