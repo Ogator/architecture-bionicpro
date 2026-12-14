@@ -351,8 +351,8 @@
             <mxPoint x="1484" y="692" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BcV3VrzJghrxl72Vneoe-23" parent="1" style="html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;align=left;verticalAlign=middle;fontColor=#0579A6;fontFamily=Helvetica;fontSize=13;fontStyle=1;spacing=0;" value="SQL · опубликованные версии и метрики клиента" vertex="1">
-          <mxGeometry height="22" width="406" x="1730" y="578" as="geometry" />
+        <mxCell id="BcV3VrzJghrxl72Vneoe-23" parent="1" style="html=1;whiteSpace=wrap;fillColor=none;strokeColor=none;align=left;verticalAlign=middle;fontColor=#0579A6;fontFamily=Helvetica;fontSize=13;fontStyle=1;spacing=0;" value="SQL · проверяет готовность периода&lt;br&gt;и читает метрики клиента для отчёта" vertex="1">
+          <mxGeometry height="22" width="406" x="1730" y="568" as="geometry" />
         </mxCell>
         <mxCell id="BcV3VrzJghrxl72Vneoe-24" edge="1" parent="1" source="api" style="edgeStyle=segmentEdgeStyle;rounded=0;html=1;endArrow=classic;endFill=1;strokeColor=#575757;strokeWidth=1.5;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0.25;entryY=0;entryDx=0;entryDy=0;jumpStyle=arc;jumpSize=8;" target="BcV3VrzJghrxl72Vneoe-8">
           <mxGeometry relative="1" x="0.158" as="geometry">
