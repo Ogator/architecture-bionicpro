@@ -1,0 +1,2 @@
+apache-airflow-providers-postgres==6.7.0
+clickhouse-connect==1.14.0

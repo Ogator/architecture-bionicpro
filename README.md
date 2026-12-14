@@ -88,6 +88,7 @@ React приложение с TypeScript.
 ## Быстрый старт
 
 ### Требования
+
 - Docker
 - Docker Compose
 
@@ -97,17 +98,33 @@ React приложение с TypeScript.
 # Клонировать репозиторий
 git clone <repository-url>
 cd architecture-bionicpro
-
-# Запустить все сервисы
-docker-compose up -d
-
-# Проверить статус
-docker-compose ps
 ```
+
+Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся Airflow, его база метаданных, CRM DB и ClickHouse.
+
+```bash
+docker compose --profile reports up -d --build
+```
+
+Для запуска фронтенда и сервисов аутентификации используйте базовую команду Compose.
+
+```bash
+docker compose up -d --build
+```
+
+Для работы только с DAG укажите Airflow как целевой сервис. Compose поднимет и его зависимости.
+
+```bash
+docker compose up -d --build airflow
+```
+
+Интерфейс Airflow доступен на `http://localhost:8081`. Загрузка учебной телеметрии и проверка витрины описаны в [инструкции по подготовке отчётов](airflow/README.md).
 
 ### Проверка работоспособности
 
 ```bash
+docker compose ps
+
 # Keycloak
 curl http://localhost:8080
 
@@ -196,8 +213,8 @@ Clients → `reports-frontend`:
 ## Остановка и очистка
 
 ```bash
-# Остановить сервисы
-docker-compose down
+# Остановить проект, включая сервисы отчётности
+docker compose --profile reports down
 
 # Остановить и удалить volumes (очистка данных)
 docker-compose down -v

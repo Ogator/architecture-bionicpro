@@ -94,7 +94,84 @@ services:
       - "636:636"
     command: --copy-service
 
+  crm_db:
+    image: postgres:14
+    profiles: [reports]
+    environment:
+      POSTGRES_DB: crm_db
+      POSTGRES_USER: crm_admin
+      POSTGRES_PASSWORD: crm_admin_local
+    volumes:
+      - ./crm-db:/docker-entrypoint-initdb.d:ro
+      - reports-crm-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=crm_reports_local psql -h 127.0.0.1 -U crm_reports -d crm_db -Atqc 'SELECT id FROM public.customers LIMIT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  olap_db:
+    image: clickhouse/clickhouse-server:25.8
+    profiles: [reports]
+    environment:
+      CLICKHOUSE_USER: reporting_admin
+      CLICKHOUSE_PASSWORD: reporting_admin_local
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./olap-db/00-copy-fixture.sh:/docker-entrypoint-initdb.d/00-copy-fixture.sh:ro
+      - ./olap-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./olap-db/olap.csv:/opt/reporting-fixtures/olap.csv:ro
+      - reports-olap-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "reports_etl", "--password", "reports_etl_local", "--query", "SELECT count() FROM reports.report_days"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  airflow_db:
+    image: postgres:14
+    profiles: [reports]
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_metadata_local
+    volumes:
+      - reports-airflow-metadata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "airflow", "-d", "airflow"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  airflow:
+    build: ./airflow
+    profiles: [reports]
+    command: standalone
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: UTC
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_metadata_local@airflow_db:5432/airflow
+      AIRFLOW_CONN_REPORTS_CRM: postgresql://crm_reports:crm_reports_local@crm_db:5432/crm_db
+      AIRFLOW_CONN_REPORTS_CLICKHOUSE: http://reports_etl:reports_etl_local@olap_db:8123/reports
+    ports:
+      - "127.0.0.1:${BIONICPRO_AIRFLOW_PORT:-8081}:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - reports-airflow-data:/opt/airflow
+    depends_on:
+      crm_db:
+        condition: service_healthy
+      olap_db:
+        condition: service_healthy
+      airflow_db:
+        condition: service_healthy
+
 volumes:
   redis-data:
   ldap-data:
   ldap-config:
+  reports-crm-data:
+  reports-olap-data:
+  reports-airflow-data:
+  reports-airflow-metadata:
