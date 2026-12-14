@@ -1,0 +1,15 @@
+{
+  "keycloak": {
+    "user1": 1,
+    "user2": 10,
+    "admin1": 11,
+    "prothetic1": 17,
+    "prothetic2": 19,
+    "prothetic3": 22
+  },
+  "ldap": {
+    "john.doe": 3,
+    "jane.smith": 28,
+    "alex.johnson": 30
+  }
+}

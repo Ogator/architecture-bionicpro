@@ -1,0 +1,6 @@
+clickhouse-connect==1.14.0
+fastapi==0.115.14
+httpx==0.28.1
+psycopg[binary]==3.2.13
+reportlab==4.4.10
+uvicorn==0.34.3

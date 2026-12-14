@@ -100,7 +100,7 @@ git clone <repository-url>
 cd architecture-bionicpro
 ```
 
-Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся Airflow, его база метаданных, CRM DB и ClickHouse.
+Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся API отчётов, Airflow, его база метаданных, CRM DB и ClickHouse.
 
 ```bash
 docker compose --profile reports up -d --build
@@ -119,6 +119,8 @@ docker compose up -d --build airflow
 ```
 
 Интерфейс Airflow доступен на `http://localhost:8081`. Загрузка учебной телеметрии и проверка витрины описаны в [инструкции по подготовке отчётов](airflow/README.md).
+
+API отчётов доступен на `http://localhost:8001/reports`, OpenAPI — на `http://localhost:8001/docs`. При запуске профиля `reports` сервис `reports-demo-setup` автоматически связывает учебные аккаунты Keycloak и LDAP с данными CRM. [Инструкция по API отчётов](bionicpro-reports/README.md).
 
 ### Проверка работоспособности
 
