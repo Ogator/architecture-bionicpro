@@ -122,6 +122,8 @@ docker compose up -d --build airflow
 
 API отчётов доступен на `http://localhost:8001/reports`, OpenAPI — на `http://localhost:8001/docs`. При запуске профиля `reports` сервис `reports-demo-setup` автоматически связывает учебные аккаунты Keycloak и LDAP с данными CRM. [Инструкция по API отчётов](bionicpro-reports/README.md).
 
+Чтобы скачать PDF, откройте `http://localhost:3000`, войдите под учебным аккаунтом и нажмите **Download PDF**. Без дат запрашивается отчёт за последний опубликованный день. Для проверки с учебными сигналами опубликуйте 24 февраля 2025 года через Airflow и укажите эту дату в обоих полях. [Другие даты с учебной телеметрией](#даты-отчётов-с-учебной-телеметрией).
+
 ### Проверка работоспособности
 
 ```bash
@@ -165,11 +167,13 @@ FRONTEND_URL=http://localhost:3000
 
 ```env
 REACT_APP_AUTH_URL=http://localhost:8000
-REACT_APP_API_URL=http://localhost:8000
+REACT_APP_API_URL=http://localhost:8001
 REACT_APP_KEYCLOAK_URL=http://localhost:8080
 REACT_APP_KEYCLOAK_REALM=reports-realm
 REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 ```
+
+Compose передаёт адреса сервисов при сборке фронтенда. Если меняете порт API через `BIONICPRO_REPORTS_PORT`, пересоберите фронтенд с тем же значением.
 
 ## Тестовые пользователи
 
@@ -191,6 +195,26 @@ REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 | john.doe     | password | prothetic_user |
 | jane.smith   | password | user           |
 | alex.johnson | password | prothetic_user |
+
+### Даты отчётов с учебной телеметрией
+
+Даты получены из исходного [olap.csv](olap-db/olap.csv) по привязкам из [demo_accounts.json](bionicpro-reports/demo_accounts.json). Чтобы воспроизвести отчёты на новом стенде, выполните [backfill Airflow за весь учебный период](airflow/README.md#загрузка-учебных-данных-за-прошлые-дни).
+
+За 24 февраля 2025 года сигналы есть у всех девяти аккаунтов. Остальные даты с сигналами перечислены в таблице.
+
+| Аккаунт | Февраль 2025 | Март 2025 |
+| --- | --- | --- |
+| `user1` | 26 | 4, 5, 8, 10, 14, 15, 24 |
+| `user2` | — | 3, 7, 8, 10, 14, 17, 20, 21, 22 |
+| `admin1` | 23, 26 | 1, 2, 4, 5, 6, 9, 11, 16, 19, 21 |
+| `prothetic1` | 26 | 1, 2, 3, 10, 20, 23 |
+| `prothetic2` | — | 15, 16, 17, 18, 22, 24, 25 |
+| `prothetic3` | — | 5, 7, 11, 14, 18, 22, 24 |
+| `john.doe` | 25, 27, 28 | 6, 7, 9, 12, 16, 17, 20, 21 |
+| `jane.smith` | 25, 28 | 2, 4, 5, 7, 10, 11, 12, 13, 22 |
+| `alex.johnson` | 25 | 3, 4, 5, 6, 8, 9, 11, 12, 17, 21, 24 |
+
+После backfill можно запросить отчёт за любой день с 23 февраля по 25 марта 2025 года включительно. За период с сигналами скачивается PDF. Если сигналов за весь выбранный период нет, страница покажет сообщение об этом.
 
 ## Настройка Keycloak
 

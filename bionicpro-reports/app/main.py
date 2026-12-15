@@ -64,12 +64,18 @@ class ReportError(BaseModel):
     response_class=Response,
     responses={
         200: {
-            "description": "Отчёт за опубликованный период",
+            "description": "Отчёт с сигналами за опубликованный период",
             "content": {
                 "application/pdf": {"schema": {"type": "string", "format": "binary"}}
             },
             "headers": {
                 "Content-Disposition": {"schema": {"type": "string"}},
+                "Cache-Control": {"schema": {"type": "string", "example": "no-store"}},
+            },
+        },
+        204: {
+            "description": "Период опубликован, у клиента нет сигналов",
+            "headers": {
                 "Cache-Control": {"schema": {"type": "string", "example": "no-store"}},
             },
         },
@@ -115,6 +121,9 @@ def get_report(
     except (httpx.HTTPError, psycopg.Error, ClickHouseError) as exc:
         logger.warning("Ошибка зависимости сервиса отчётов: %s", type(exc).__name__)
         raise report_error(503, "Сервис отчётов временно недоступен") from exc
+
+    if not rows:
+        return Response(status_code=204, headers=NO_STORE)
 
     return Response(
         render_pdf(first_day, last_day, rows),

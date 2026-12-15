@@ -42,56 +42,51 @@ def render_pdf(first_day: date, last_day: date, rows: list[ReportRow]) -> bytes:
         Paragraph(f"Период (UTC): {period}", text_style),
     ]
 
-    if rows:
-        data = [
-            [
-                "День UTC",
-                "Тип протеза",
-                "Группа мышц",
-                "Сигналов",
-                "Сумма длит.",
-                "Ср. частота",
-                "Ср. амплитуда",
-            ]
+    data = [
+        [
+            "День UTC",
+            "Тип протеза",
+            "Группа мышц",
+            "Сигналов",
+            "Сумма длит.",
+            "Ср. частота",
+            "Ср. амплитуда",
         ]
-        data.extend(
+    ]
+    data.extend(
+        [
+            row.day.isoformat(),
+            row.prosthesis_type,
+            row.muscle_group,
+            str(row.signal_count),
+            str(row.total_signal_duration),
+            f"{row.avg_signal_frequency:.2f}",
+            f"{row.avg_signal_amplitude:.2f}",
+        ]
+        for row in rows
+    )
+    table = LongTable(data, [86, 101, 163, 72, 90, 90, 110], repeatRows=1)
+    table.setStyle(
+        TableStyle(
             [
-                row.day.isoformat(),
-                row.prosthesis_type,
-                row.muscle_group,
-                str(row.signal_count),
-                str(row.total_signal_duration),
-                f"{row.avg_signal_frequency:.2f}",
-                f"{row.avg_signal_amplitude:.2f}",
+                ("FONTNAME", (0, 0), (-1, -1), FONT),
+                ("FONTNAME", (0, 0), (-1, 0), FONT_BOLD),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#143C59")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                (
+                    "ROWBACKGROUNDS",
+                    (0, 1),
+                    (-1, -1),
+                    [colors.white, colors.HexColor("#F0F6FA")],
+                ),
+                ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
             ]
-            for row in rows
         )
-        table = LongTable(data, [86, 101, 163, 72, 90, 90, 110], repeatRows=1)
-        table.setStyle(
-            TableStyle(
-                [
-                    ("FONTNAME", (0, 0), (-1, -1), FONT),
-                    ("FONTNAME", (0, 0), (-1, 0), FONT_BOLD),
-                    ("FONTSIZE", (0, 0), (-1, -1), 9),
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#143C59")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    (
-                        "ROWBACKGROUNDS",
-                        (0, 1),
-                        (-1, -1),
-                        [colors.white, colors.HexColor("#F0F6FA")],
-                    ),
-                    ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                    ("TOPPADDING", (0, 0), (-1, -1), 6),
-                ]
-            )
-        )
-        story.append(table)
-    else:
-        story.append(
-            Paragraph("За этот период сигналы не зарегистрированы.", text_style)
-        )
+    )
+    story.append(table)
 
     output = BytesIO()
     # ReportLab использует общие объекты TTFont для всех отчётов процесса.

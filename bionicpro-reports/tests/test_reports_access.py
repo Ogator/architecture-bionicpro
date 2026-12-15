@@ -69,10 +69,11 @@ class ReportAccessTests(TestCase):
             headers=headers,
         )
 
-    def prepared_day(self):
+    def prepared_day(self, *, with_signals=True):
+        rows = [(DAY, "arm", "Triceps", 1, 4957, 400.0, 3.95)] if with_signals else []
         self.clickhouse.query.side_effect = [
             SimpleNamespace(result_rows=[(DAY, VERSION)]),
-            SimpleNamespace(result_rows=[]),
+            SimpleNamespace(result_rows=rows),
         ]
 
     def assert_report_denied(self, response, status):
@@ -142,3 +143,26 @@ class ReportAccessTests(TestCase):
         self.clickhouse.query.reset_mock()
         self.render_pdf.reset_mock()
         self.assert_report_denied(self.request_report("a" * 64), 403)
+
+    def test_published_period_without_signals_returns_no_content(self):
+        for path in ("/reports", "/reports?from=2025-02-24&to=2025-02-25"):
+            with self.subTest(path=path):
+                self.prepared_day(with_signals=False)
+                response = self.client.get(
+                    path, headers={"Cookie": "bionicpro_session=" + "a" * 64}
+                )
+                self.assertEqual(response.status_code, 204)
+                self.assertEqual(response.content, b"")
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertNotIn("Content-Type", response.headers)
+                self.assertNotIn("Content-Disposition", response.headers)
+        self.render_pdf.assert_not_called()
+
+    def test_partially_published_period_returns_conflict(self):
+        self.clickhouse.query.return_value = SimpleNamespace(
+            result_rows=[(DAY, VERSION)]
+        )
+        response = self.request_report("a" * 64, extra_params={"to": "2025-02-26"})
+        self.assertEqual(response.status_code, 409)
+        self.clickhouse.query.assert_called_once()
+        self.render_pdf.assert_not_called()
