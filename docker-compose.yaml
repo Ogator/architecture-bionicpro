@@ -11,16 +11,17 @@ services:
       - ./postgres-keycloak-data:/var/lib/postgresql/data
     ports:
       - "5433:5432"
+
   keycloak:
-    image: quay.io/keycloak/keycloak:21.1
+    image: playaru/keycloak-russian:21.1.2
     environment:
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak_db:5432/keycloak_db
       KC_DB_USERNAME: keycloak_user
       KC_DB_PASSWORD: keycloak_password
-    command: 
+    command:
       - start-dev
       - --import-realm
     volumes:
@@ -29,14 +30,303 @@ services:
       - "8080:8080"
     depends_on:
       - keycloak_db
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6390:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+
+  bionicpro-auth:
+    build:
+      context: ./bionicpro-auth
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      KEYCLOAK_SERVER_URL: http://keycloak:8080
+      KEYCLOAK_REALM: reports-realm
+      KEYCLOAK_CLIENT_ID: reports-frontend
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      FRONTEND_URL: http://localhost:3000
+      SESSION_SECRET_KEY: your-secret-key-change-in-production
+      SESSION_MAX_AGE: 3600
+      ACCESS_TOKEN_MAX_AGE: 120
+      SECURE_COOKIES: "false"
+    depends_on:
+      - keycloak
+      - redis
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: "http://localhost:${BIONICPRO_REPORTS_PORT:-8001}"
+        REACT_APP_AUTH_URL: http://localhost:8000
+        REACT_APP_KEYCLOAK_URL: http://localhost:8080
+        REACT_APP_KEYCLOAK_REALM: reports-realm
+        REACT_APP_KEYCLOAK_CLIENT_ID: reports-frontend
     ports:
       - "3000:3000"
+    depends_on:
+      - bionicpro-auth
+
+  openldap:
+    image: osixia/openldap:1.5.0
     environment:
-      REACT_APP_API_URL: http://localhost:8000
-      REACT_APP_KEYCLOAK_URL: http://localhost:8080
-      REACT_APP_KEYCLOAK_REALM: reports-realm
-      REACT_APP_KEYCLOAK_CLIENT_ID: reports-frontend
+      LDAP_ORGANISATION: "BionicPRO"
+      LDAP_DOMAIN: "example.com"
+      LDAP_ADMIN_PASSWORD: "admin"
+      LDAP_CONFIG_PASSWORD: "config"
+      LDAP_RFC2307BIS_SCHEMA: "true"
+      LDAP_REMOVE_CONFIG_AFTER_SETUP: "true"
+      LDAP_TLS_VERIFY_CLIENT: "never"
+    volumes:
+      - ldap-data:/var/lib/ldap
+      - ldap-config:/etc/ldap/slapd.d
+      - ./ldap/config.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/config.ldif
+    ports:
+      - "389:389"
+      - "636:636"
+    command: --copy-service
+
+  crm_db:
+    image: postgres:14
+    profiles: [reports]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1024MB"]
+    environment:
+      POSTGRES_DB: crm_db
+      POSTGRES_USER: crm_admin
+      POSTGRES_PASSWORD: crm_admin_local
+    volumes:
+      - ./crm-db:/docker-entrypoint-initdb.d:ro
+      - reports-crm-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U crm_admin -d crm_db"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  olap_db:
+    image: clickhouse/clickhouse-server:25.8
+    profiles: [reports]
+    environment:
+      CLICKHOUSE_USER: reporting_admin
+      CLICKHOUSE_PASSWORD: reporting_admin_local
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./olap-db/00-copy-fixture.sh:/docker-entrypoint-initdb.d/00-copy-fixture.sh:ro
+      - ./olap-db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./olap-db/report-reader.sql:/docker-entrypoint-initdb.d/report-reader.sql:ro
+      - ./olap-db/olap.csv:/opt/reporting-fixtures/olap.csv:ro
+      - reports-olap-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "reports_etl", "--password", "reports_etl_local", "--query", "SELECT count() FROM reports.report_days"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  airflow_db:
+    image: postgres:14
+    profiles: [reports]
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow_metadata_local
+    volumes:
+      - reports-airflow-metadata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "airflow", "-d", "airflow"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:3.9.0
+    profiles: [reports]
+    environment:
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - reports-kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-connect:
+    image: quay.io/debezium/connect:3.2@sha256:bb7a4e3e44afe245fbb5b84b2acb3d8f29cceb9d6ab97d84d32311c7b167126c
+    profiles: [reports]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: bionicpro-connect
+      CONFIG_STORAGE_TOPIC: bionicpro.connect.configs
+      OFFSET_STORAGE_TOPIC: bionicpro.connect.offsets
+      STATUS_STORAGE_TOPIC: bionicpro.connect.status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  reports-cdc-setup:
+    build: ./bionicpro-reports
+    profiles: [reports]
+    command: ["python", "/opt/cdc/setup.py"]
+    environment:
+      CDC_CRM_DSN: postgresql://crm_admin:crm_admin_local@crm_db:5432/crm_db
+      CDC_CLICKHOUSE_DSN: http://reporting_admin:reporting_admin_local@olap_db:8123/reports
+    volumes:
+      - ./debezium:/opt/cdc:ro
+      - ./olap-db/crm-cdc.sql:/opt/clickhouse-crm-cdc.sql:ro
+    depends_on:
+      kafka-connect:
+        condition: service_started
+      crm_db:
+        condition: service_healthy
+      olap_db:
+        condition: service_healthy
+
+  reports-demo-setup:
+    build: ./bionicpro-reports
+    profiles: [reports]
+    command: ["python", "-m", "app.setup_demo"]
+    environment:
+      KEYCLOAK_SERVER_URL: http://keycloak:8080
+      KEYCLOAK_REALM: reports-realm
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      REPORTS_KEYCLOAK_ISSUER: &reports-issuer http://localhost:8080/realms/reports-realm
+      REPORTS_SETUP_CRM_DSN: postgresql://crm_admin:crm_admin_local@crm_db:5432/crm_db
+      REPORTS_SETUP_CLICKHOUSE_DSN: http://reporting_admin:reporting_admin_local@olap_db:8123/reports
+    volumes:
+      - ./bionicpro-reports/demo_accounts.json:/opt/reports-setup/demo_accounts.json:ro
+      - ./crm-db/report-access.sql:/opt/reports-setup/report-access.sql:ro
+      - ./olap-db/report-reader.sql:/opt/reports-setup/report-reader.sql:ro
+    depends_on:
+      keycloak:
+        condition: service_started
+      openldap:
+        condition: service_started
+      reports-cdc-setup:
+        condition: service_completed_successfully
+
+  minio:
+    image: &minio-image cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+    profiles: [reports]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: &minio-user ${MINIO_ROOT_USER:-minio_user}
+      MINIO_ROOT_PASSWORD: &minio-password ${MINIO_ROOT_PASSWORD:-minio_password}
+    ports:
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - reports-s3-data:/data
+
+  reports-s3-setup:
+    image: *minio-image
+    profiles: [reports]
+    entrypoint: ["/bin/sh", "/config/init.sh"]
+    environment:
+      MC_CONFIG_DIR: /tmp/reports-mc
+      MINIO_ROOT_USER: *minio-user
+      MINIO_ROOT_PASSWORD: *minio-password
+      REPORTS_S3_ACCESS_KEY: &reports-s3-key ${REPORTS_S3_ACCESS_KEY:-reports_api}
+      REPORTS_S3_SECRET_KEY: &reports-s3-secret ${REPORTS_S3_SECRET_KEY:-reports_s3_local}
+    volumes:
+      - ./minio:/config:ro
+    depends_on:
+      - minio
+
+  bionicpro-reports:
+    build: ./bionicpro-reports
+    profiles: [reports]
+    environment:
+      REPORTS_AUTH_URL: http://bionicpro-auth:8000
+      REPORTS_KEYCLOAK_ISSUER: *reports-issuer
+      REPORTS_CRM_DSN: postgresql://reports_api:reports_api_crm_local@crm_db:5432/crm_db
+      REPORTS_CLICKHOUSE_DSN: http://reports_api:reports_api_olap_local@olap_db:8123/reports
+      REPORTS_FRONTEND_ORIGIN: &reports-frontend-origin ${REPORTS_FRONTEND_ORIGIN:-http://localhost:3000}
+      REPORTS_REDIS_URL: &reports-redis-url redis://redis:6379/1
+      REPORTS_S3_ENDPOINT: http://minio:9000
+      REPORTS_S3_BUCKET: bionicpro-reports
+      REPORTS_S3_ACCESS_KEY: *reports-s3-key
+      REPORTS_S3_SECRET_KEY: *reports-s3-secret
+      REPORTS_CDN_URL: "http://localhost:${BIONICPRO_REPORTS_CDN_PORT:-8082}"
+      REPORTS_CDN_SECRET: &reports-cdn-secret ${REPORTS_CDN_SECRET:-reports_cdn_local}
+    ports:
+      - "127.0.0.1:${BIONICPRO_REPORTS_PORT:-8001}:8000"
+    depends_on:
+      bionicpro-auth:
+        condition: service_started
+      reports-demo-setup:
+        condition: service_completed_successfully
+      reports-s3-setup:
+        condition: service_completed_successfully
+
+  reports-cdn:
+    image: nginx:1.28-alpine
+    profiles: [reports]
+    environment:
+      REPORTS_FRONTEND_ORIGIN: *reports-frontend-origin
+      REPORTS_CDN_SECRET: *reports-cdn-secret
+    ports:
+      - "127.0.0.1:${BIONICPRO_REPORTS_CDN_PORT:-8082}:8080"
+    volumes:
+      - ./nginx/reports.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      - bionicpro-reports
+
+  airflow:
+    build: ./airflow
+    profiles: [reports]
+    command: standalone
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: UTC
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_metadata_local@airflow_db:5432/airflow
+      AIRFLOW_CONN_REPORTS_CLICKHOUSE: http://reports_etl:reports_etl_local@olap_db:8123/reports
+      REPORTS_REDIS_URL: *reports-redis-url
+    ports:
+      - "127.0.0.1:${BIONICPRO_AIRFLOW_PORT:-8081}:8080"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - reports-airflow-data:/opt/airflow
+    depends_on:
+      redis:
+        condition: service_started
+      reports-cdc-setup:
+        condition: service_completed_successfully
+      airflow_db:
+        condition: service_healthy
+
+volumes:
+  redis-data:
+  ldap-data:
+  ldap-config:
+  reports-crm-data:
+  reports-olap-data:
+  reports-kafka-data:
+  reports-airflow-data:
+  reports-airflow-metadata:
+  reports-s3-data:

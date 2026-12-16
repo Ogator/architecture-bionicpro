@@ -1,0 +1,60 @@
+# PDF лежат на диске, а ключи и метаданные кеша — в общей памяти Nginx (10 МБ).
+# Лимит диска — 512 МБ. Файл удаляется из кеша после часа без обращений.
+proxy_cache_path /var/cache/nginx/reports levels=1:2 keys_zone=reports:10m
+    max_size=512m inactive=1h use_temp_path=off;
+
+server {
+    listen 8080;
+    # Встроенный DNS Docker разрешает имена API отчётов и MinIO при проксировании.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    # Фронтенд отправляет cookie сессии и читает имя файла из Content-Disposition.
+    add_header Access-Control-Allow-Origin "${REPORTS_FRONTEND_ORIGIN}" always;
+    add_header Access-Control-Allow-Credentials true always;
+    add_header Access-Control-Expose-Headers "Content-Disposition" always;
+    # Браузер запрашивает файл заново, чтобы при скачивании проверялась сессия.
+    add_header Cache-Control "private, no-store" always;
+    # MISS и HIT помогают проверить, откуда Nginx получил файл.
+    add_header X-Cache-Status $upstream_cache_status;
+
+    location ^~ /v1/ {
+        limit_except GET { deny all; }
+        # API проверяет сессию и владельца отчёта даже при попадании в кеш.
+        # После проверки API передаёт Nginx временный подписанный URL к MinIO.
+        auth_request /_authorize_report;
+        auth_request_set $report_origin $upstream_http_x_report_origin;
+
+        # Путь уже содержит клиента, период и хеш версий данных.
+        # Один PDF кешируется по одному пути при любых подписях MinIO.
+        proxy_cache reports;
+        proxy_cache_key $uri;
+        proxy_cache_valid 200 1h;
+        # Параллельные запросы одного файла ждут заполнения кеша.
+        proxy_cache_lock on;
+
+        # MinIO получает подписанный запрос без браузерных заголовков и cookie.
+        # В ответ клиенту уходит Cache-Control, заданный в этом сервере.
+        proxy_pass_request_headers off;
+        proxy_hide_header Cache-Control;
+        proxy_pass $report_origin;
+    }
+
+    # Внутренний запрос к API, который проверяет право на скачивание.
+    location = /_authorize_report {
+        internal;
+        set $reports_api http://bionicpro-reports:8000;
+        proxy_pass $reports_api/internal/report-download;
+        # API нужны cookie, исходный путь к PDF и служебный секрет Nginx.
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header X-Report-Path $request_uri;
+        proxy_set_header X-Reports-CDN-Secret "${REPORTS_CDN_SECRET}";
+    }
+
+    # Остальные маршруты CDN возвращают 404.
+    location / {
+        return 404;
+    }
+}
