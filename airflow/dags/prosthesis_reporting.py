@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from typing import TypedDict
@@ -8,10 +9,13 @@ import clickhouse_connect
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 from airflow.sdk import Connection, dag, get_current_context, task
 from airflow.timetables.trigger import CronTriggerTimetable
+from redis import Redis
 
 LOGGER = logging.getLogger(__name__)
 CRM_BATCH_SIZE = 10_000
 SYNC_WRITE = {"async_insert": 0, "wait_end_of_query": 1}
+PUBLICATION_REVISION = "reports:publication:revision"
+PENDING_PUBLICATIONS = "reports:publication:pending"
 
 PREPARE_DAILY_METRICS = """
 INSERT INTO daily_report_candidates (
@@ -226,7 +230,15 @@ def load_report_version(candidate: ReportCandidate) -> ReportVersion:
 def publish_report_day(report: ReportVersion) -> None:
     day = report["day"]
     version_id = report["version_id"]
-    with closing(clickhouse_client()) as olap:
+    run_id = get_current_context()["run_id"]
+    with (
+        closing(clickhouse_client()) as olap,
+        Redis.from_url(
+            os.environ["REPORTS_REDIS_URL"], socket_connect_timeout=1, socket_timeout=1
+        ) as redis,
+    ):
+        # Пока публикация не подтверждена, API читает журнал напрямую из ClickHouse.
+        redis.sadd(PENDING_PUBLICATIONS, run_id)
         published = olap.command(
             """
             SELECT count()
@@ -235,15 +247,18 @@ def publish_report_day(report: ReportVersion) -> None:
             """,
             parameters=dict(report),
         )
-        if published:
-            return
-        # Отдельная запись фиксирует готовность дня, даже если в витрине нет строк.
-        olap.insert(
-            "report_days",
-            [(date.fromisoformat(day), UUID(version_id))],
-            column_names=["day", "version_id"],
-            settings=SYNC_WRITE,
-        )
+        if not published:
+            # Запись фиксирует готовность дня, даже если в витрине нет строк.
+            olap.insert(
+                "report_days",
+                [(date.fromisoformat(day), UUID(version_id))],
+                column_names=["day", "version_id"],
+                settings=SYNC_WRITE,
+            )
+        with redis.pipeline() as transaction:
+            transaction.set(PUBLICATION_REVISION, str(uuid4()))
+            transaction.srem(PENDING_PUBLICATIONS, run_id)
+            transaction.execute()
     LOGGER.info("Опубликована версия %s за день %s", version_id, day)
 
 

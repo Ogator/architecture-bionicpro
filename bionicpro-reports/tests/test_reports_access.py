@@ -1,11 +1,13 @@
 from datetime import date
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from app.main import app
+from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 ISSUER = "https://identity.example/realms/reports"
@@ -22,6 +24,18 @@ class ReportAccessTests(TestCase):
         self.auth.get.side_effect = self.session_info
         self.clickhouse = Mock()
         self.clickhouse.query.return_value = SimpleNamespace(result_rows=[])
+        self.redis = MagicMock()
+        self.catalog_cache = {}
+        self.redis.get.side_effect = self.catalog_cache.get
+        self.redis.set.side_effect = self.cache_catalog
+        transaction = self.redis.pipeline.return_value.__enter__.return_value
+        self.publication_state = transaction.get.return_value.scard.return_value.execute
+        self.publication_state.return_value = (None, 0)
+        self.s3 = Mock()
+        self.objects = {}
+        self.s3.head_object.side_effect = self.find_object
+        self.s3.put_object.side_effect = self.save_object
+        self.s3.generate_presigned_url.return_value = "http://minio:9000/private.pdf"
         self.enterContext(
             patch.object(
                 app,
@@ -31,6 +45,11 @@ class ReportAccessTests(TestCase):
                     crm_dsn="crm-test",
                     issuer=ISSUER,
                     clickhouse=self.clickhouse,
+                    redis=self.redis,
+                    s3=self.s3,
+                    bucket="reports-test",
+                    cdn_url="http://cdn.test",
+                    cdn_secret=b"test-cdn-secret",
                 ),
             )
         )
@@ -59,6 +78,18 @@ class ReportAccessTests(TestCase):
         self.assertIn("AND active", sql)
         return SimpleNamespace(fetchone=lambda: self.bindings.get(identity))
 
+    def cache_catalog(self, key, payload, *, ex):
+        self.catalog_cache[key] = payload
+
+    def find_object(self, *, Bucket, Key):
+        if (Bucket, Key) not in self.objects:
+            raise ClientError(
+                {"ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject"
+            )
+
+    def save_object(self, *, Bucket, Key, Body, **kwargs):
+        self.objects[Bucket, Key] = Body
+
     def request_report(self, session_id=None, *, extra_params=None, headers=None):
         headers = dict(headers or {})
         if session_id is not None:
@@ -70,6 +101,7 @@ class ReportAccessTests(TestCase):
         )
 
     def prepared_day(self, *, with_signals=True):
+        self.catalog_cache.clear()
         rows = [(DAY, "arm", "Triceps", 1, 4957, 400.0, 3.95)] if with_signals else []
         self.clickhouse.query.side_effect = [
             SimpleNamespace(result_rows=[(DAY, VERSION)]),
@@ -125,7 +157,16 @@ class ReportAccessTests(TestCase):
                 self.prepared_day()
                 response = self.request_report(token, headers={"X-Customer-ID": "999"})
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.headers["Content-Type"], "application/pdf")
+                self.assertEqual(response.headers["Content-Type"], "application/json")
+                self.assertEqual(
+                    response.json()["download_url"],
+                    f"http://cdn.test/{self.s3.put_object.call_args.kwargs['Key']}",
+                )
+                self.assertTrue(
+                    urlsplit(response.json()["download_url"]).path.startswith(
+                        f"/v1/{customer_id}/"
+                    )
+                )
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
                 self.assertEqual(self.crm.execute.call_args.args[1], (ISSUER, subject))
                 (sql,) = self.clickhouse.query.call_args.args
@@ -166,3 +207,91 @@ class ReportAccessTests(TestCase):
         self.assertEqual(response.status_code, 409)
         self.clickhouse.query.assert_called_once()
         self.render_pdf.assert_not_called()
+
+    def test_existing_object_does_not_read_clickhouse_or_render_again(self):
+        self.prepared_day()
+        first = self.request_report("a" * 64)
+        self.assertEqual(first.status_code, 200)
+        self.clickhouse.query.reset_mock()
+        self.render_pdf.reset_mock()
+
+        second = self.client.get(
+            "/reports", headers={"Cookie": "bionicpro_session=" + "a" * 64}
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.json(), second.json())
+        self.clickhouse.query.assert_not_called()
+        self.render_pdf.assert_not_called()
+        self.s3.put_object.assert_called_once()
+
+    def test_republication_switches_to_new_object(self):
+        self.prepared_day()
+        first = self.request_report("a" * 64)
+        self.assertEqual(first.status_code, 200)
+        self.publication_state.return_value = ("next-revision", 0)
+        version = UUID(int=2)
+        self.clickhouse.query.side_effect = [
+            SimpleNamespace(result_rows=[(DAY, version)]),
+            SimpleNamespace(
+                result_rows=[(DAY, "arm", "Triceps", 2, 4957, 400.0, 3.95)]
+            ),
+        ]
+
+        second = self.request_report("a" * 64)
+        self.assertEqual(second.status_code, 200)
+        self.assertNotEqual(first.json(), second.json())
+        self.assertEqual(
+            self.clickhouse.query.call_args.kwargs["parameters"]["versions"],
+            [(DAY, version)],
+        )
+        self.assertEqual(len(self.objects), 2)
+
+    def test_pending_publication_bypasses_the_cached_catalog(self):
+        self.prepared_day()
+        first = self.request_report("a" * 64)
+        self.assertEqual(first.status_code, 200)
+        self.publication_state.return_value = (None, 1)
+        self.redis.get.reset_mock()
+        self.redis.set.reset_mock()
+        self.clickhouse.query.side_effect = None
+        self.clickhouse.query.return_value = SimpleNamespace(result_rows=[])
+
+        second = self.request_report("a" * 64)
+        self.assertEqual(second.status_code, 409)
+        self.redis.get.assert_not_called()
+        self.redis.set.assert_not_called()
+
+    def test_storage_access_failure_does_not_generate_report(self):
+        self.prepared_day()
+        self.s3.head_object.side_effect = ClientError(
+            {"ResponseMetadata": {"HTTPStatusCode": 403}}, "HeadObject"
+        )
+        with self.assertLogs("app.main", level="WARNING"):
+            response = self.request_report("a" * 64)
+        self.assertEqual(response.status_code, 503)
+        self.clickhouse.query.assert_called_once()
+        self.render_pdf.assert_not_called()
+        self.s3.put_object.assert_not_called()
+
+    def test_download_gate_checks_proxy_secret_session_and_owner(self):
+        self.prepared_day()
+        report = self.request_report("a" * 64)
+        path = urlsplit(report.json()["download_url"]).path
+        for token, secret, status in (
+            ("a" * 64, "test-cdn-secret", 204),
+            ("b" * 64, "test-cdn-secret", 403),
+            ("a" * 64, "", 403),
+            ("e" * 64, "test-cdn-secret", 401),
+        ):
+            with self.subTest(status=status):
+                response = self.client.get(
+                    "/internal/report-download",
+                    headers={
+                        "Cookie": f"bionicpro_session={token}",
+                        "X-Report-Path": path,
+                        "X-Reports-CDN-Secret": secret,
+                    },
+                )
+                self.assertEqual(response.status_code, status)
+                self.assertEqual("X-Report-Origin" in response.headers, status == 204)
+        self.s3.generate_presigned_url.assert_called_once()

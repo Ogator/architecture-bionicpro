@@ -170,6 +170,33 @@ services:
       olap_db:
         condition: service_healthy
 
+  minio:
+    image: &minio-image cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+    profiles: [reports]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: &minio-user ${MINIO_ROOT_USER:-minio_user}
+      MINIO_ROOT_PASSWORD: &minio-password ${MINIO_ROOT_PASSWORD:-minio_password}
+    ports:
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - reports-s3-data:/data
+
+  reports-s3-setup:
+    image: *minio-image
+    profiles: [reports]
+    entrypoint: ["/bin/sh", "/config/init.sh"]
+    environment:
+      MC_CONFIG_DIR: /tmp/reports-mc
+      MINIO_ROOT_USER: *minio-user
+      MINIO_ROOT_PASSWORD: *minio-password
+      REPORTS_S3_ACCESS_KEY: &reports-s3-key ${REPORTS_S3_ACCESS_KEY:-reports_api}
+      REPORTS_S3_SECRET_KEY: &reports-s3-secret ${REPORTS_S3_SECRET_KEY:-reports_s3_local}
+    volumes:
+      - ./minio:/config:ro
+    depends_on:
+      - minio
+
   bionicpro-reports:
     build: ./bionicpro-reports
     profiles: [reports]
@@ -178,6 +205,14 @@ services:
       REPORTS_KEYCLOAK_ISSUER: *reports-issuer
       REPORTS_CRM_DSN: postgresql://reports_api:reports_api_crm_local@crm_db:5432/crm_db
       REPORTS_CLICKHOUSE_DSN: http://reports_api:reports_api_olap_local@olap_db:8123/reports
+      REPORTS_FRONTEND_ORIGIN: &reports-frontend-origin ${REPORTS_FRONTEND_ORIGIN:-http://localhost:3000}
+      REPORTS_REDIS_URL: &reports-redis-url redis://redis:6379/1
+      REPORTS_S3_ENDPOINT: http://minio:9000
+      REPORTS_S3_BUCKET: bionicpro-reports
+      REPORTS_S3_ACCESS_KEY: *reports-s3-key
+      REPORTS_S3_SECRET_KEY: *reports-s3-secret
+      REPORTS_CDN_URL: "http://localhost:${BIONICPRO_REPORTS_CDN_PORT:-8082}"
+      REPORTS_CDN_SECRET: &reports-cdn-secret ${REPORTS_CDN_SECRET:-reports_cdn_local}
     ports:
       - "127.0.0.1:${BIONICPRO_REPORTS_PORT:-8001}:8000"
     depends_on:
@@ -185,6 +220,21 @@ services:
         condition: service_started
       reports-demo-setup:
         condition: service_completed_successfully
+      reports-s3-setup:
+        condition: service_completed_successfully
+
+  reports-cdn:
+    image: nginx:1.28-alpine
+    profiles: [reports]
+    environment:
+      REPORTS_FRONTEND_ORIGIN: *reports-frontend-origin
+      REPORTS_CDN_SECRET: *reports-cdn-secret
+    ports:
+      - "127.0.0.1:${BIONICPRO_REPORTS_CDN_PORT:-8082}:8080"
+    volumes:
+      - ./nginx/reports.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      - bionicpro-reports
 
   airflow:
     build: ./airflow
@@ -197,12 +247,15 @@ services:
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_metadata_local@airflow_db:5432/airflow
       AIRFLOW_CONN_REPORTS_CRM: postgresql://crm_reports:crm_reports_local@crm_db:5432/crm_db
       AIRFLOW_CONN_REPORTS_CLICKHOUSE: http://reports_etl:reports_etl_local@olap_db:8123/reports
+      REPORTS_REDIS_URL: *reports-redis-url
     ports:
       - "127.0.0.1:${BIONICPRO_AIRFLOW_PORT:-8081}:8080"
     volumes:
       - ./airflow/dags:/opt/airflow/dags:ro
       - reports-airflow-data:/opt/airflow
     depends_on:
+      redis:
+        condition: service_started
       crm_db:
         condition: service_healthy
       olap_db:
@@ -218,3 +271,4 @@ volumes:
   reports-olap-data:
   reports-airflow-data:
   reports-airflow-metadata:
+  reports-s3-data:

@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-generated-reports",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "v1/"},
+      "Expiration": {"Days": 30}
+    }
+  ]
+}

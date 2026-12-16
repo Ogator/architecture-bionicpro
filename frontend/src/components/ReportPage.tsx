@@ -79,10 +79,15 @@ const ReportPage: React.FC = () => {
         requestUrl.searchParams.set('to', endExclusive.toISOString().slice(0, 10));
       }
 
-      const response = await fetch(requestUrl, { credentials: 'include' });
-      if (response.status === 204) {
+      const report = await fetch(requestUrl, { credentials: 'include' });
+      if (report.status === 204) {
         setNoSignals(true);
         return;
+      }
+      let response = report;
+      if (report.ok) {
+        const { download_url } = await report.json();
+        response = await fetch(download_url, { credentials: 'include' });
       }
       if (response.status === 401) {
         setUser(null);

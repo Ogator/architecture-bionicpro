@@ -100,7 +100,7 @@ git clone <repository-url>
 cd architecture-bionicpro
 ```
 
-Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся API отчётов, Airflow, его база метаданных, CRM DB и ClickHouse.
+Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся API отчётов, Airflow, его база метаданных, CRM DB, ClickHouse, MinIO и Nginx для скачивания PDF.
 
 ```bash
 docker compose --profile reports up -d --build
@@ -120,7 +120,9 @@ docker compose up -d --build airflow
 
 Интерфейс Airflow доступен на `http://localhost:8081`. Загрузка учебной телеметрии и проверка витрины описаны в [инструкции по подготовке отчётов](airflow/README.md).
 
-API отчётов доступен на `http://localhost:8001/reports`, OpenAPI — на `http://localhost:8001/docs`. При запуске профиля `reports` сервис `reports-demo-setup` автоматически связывает учебные аккаунты Keycloak и LDAP с данными CRM. [Инструкция по API отчётов](bionicpro-reports/README.md).
+API отчётов доступен на `http://localhost:8001/reports`, OpenAPI — на `http://localhost:8001/docs`. API возвращает ссылку на PDF в Nginx (`http://localhost:8082`). MinIO хранит файлы во внутренней сети Compose. При запуске профиля `reports` сервис `reports-demo-setup` автоматически связывает учебные аккаунты Keycloak и LDAP с данными CRM. [Инструкция по API отчётов и кешированию](bionicpro-reports/README.md).
+
+Консоль MinIO доступна на `http://localhost:9001`. Для входа используйте `MINIO_ROOT_USER` и `MINIO_ROOT_PASSWORD`. Значения для учебного стенда по умолчанию заданы в `docker-compose.yaml`.
 
 Чтобы скачать PDF, откройте `http://localhost:3000`, войдите под учебным аккаунтом и нажмите **Download PDF**. Без дат запрашивается отчёт за последний опубликованный день. Для проверки с учебными сигналами опубликуйте 24 февраля 2025 года через Airflow и укажите эту дату в обоих полях. [Другие даты с учебной телеметрией](#даты-отчётов-с-учебной-телеметрией).
 
@@ -173,7 +175,7 @@ REACT_APP_KEYCLOAK_REALM=reports-realm
 REACT_APP_KEYCLOAK_CLIENT_ID=reports-frontend
 ```
 
-Compose передаёт адреса сервисов при сборке фронтенда. Если меняете порт API через `BIONICPRO_REPORTS_PORT`, пересоберите фронтенд с тем же значением.
+Compose передаёт адреса сервисов при сборке фронтенда. Если меняете порт API через `BIONICPRO_REPORTS_PORT`, пересоберите фронтенд с тем же значением. Порт Nginx задаётся через `BIONICPRO_REPORTS_CDN_PORT`. URL для скачивания определяет API.
 
 ## Тестовые пользователи
 
@@ -196,7 +198,7 @@ Compose передаёт адреса сервисов при сборке фр�
 | jane.smith   | password | user           |
 | alex.johnson | password | prothetic_user |
 
-### Даты отчётов с учебной телеметрией
+### Даты отчётов с телеметрией
 
 Даты получены из исходного [olap.csv](olap-db/olap.csv) по привязкам из [demo_accounts.json](bionicpro-reports/demo_accounts.json). Чтобы воспроизвести отчёты на новом стенде, выполните [backfill Airflow за весь учебный период](airflow/README.md#загрузка-учебных-данных-за-прошлые-дни).
 
@@ -243,10 +245,10 @@ Clients → `reports-frontend`:
 docker compose --profile reports down
 
 # Остановить и удалить volumes (очистка данных)
-docker-compose down -v
+docker compose --profile reports down -v
 
 # Пересоздать конкретный сервис
-docker-compose up -d --force-recreate <service-name>
+docker compose up -d --force-recreate <service-name>
 ```
 
 ## Troubleshooting
