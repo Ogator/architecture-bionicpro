@@ -4,86 +4,46 @@
 
 ## Архитектура
 
-```
-┌──────────────┐
-│   Frontend   │ (React)
-│              │
-│  Session     │
-│  Cookie Only │
-└──────┬───────┘
-       │ credentials: 'include'
-       │
-       ▼
-┌──────────────────┐
-│ bionicpro-auth   │ (FastAPI)
-│                  │
-│ - Session Mgmt   │
-│ - Token Storage  │
-│ - Auto Refresh   │
-└─────┬──────┬─────┘
-      │      │
-      │      └──────► Redis (Sessions)
-      │
-      ▼
-┌──────────────┐
-│   Keycloak   │ (Identity Provider)
-│              │
-│ - OIDC/OAuth │
-│ - PKCE       │
-└──────────────┘
-```
+Диаграмма из задания 2 показывает аутентификацию и подготовку отчётов на этом этапе проекта. Компоненты заданий 3 и 4 приведены в списке ниже.
+
+[![Диаграмма архитектуры BionicPRO из задания 2](Task2/task_2_architecture_updated.drawio.png)](Task2/task_2_architecture_updated.drawio.png)
+
+[Редактируемая диаграмма draw.io](Task2/task_2_architecture_updated.drawio)
 
 ## Компоненты
 
-### 1. Keycloak
-Identity Provider с поддержкой OpenID Connect и OAuth 2.0.
+### Базовые сервисы
 
-- **Image**: `playaru/keycloak-russian:21.1.2` (кастомный образ с российскими OAuth провайдерами)
-- **URL**: http://localhost:8080
-- **Admin Console**: http://localhost:8080/admin
-  - Username: `admin`
-  - Password: `admin`
-- **Realm**: `reports-realm`
-- **Client**: `reports-frontend` (Public, PKCE enabled)
-- **User Federation**: LDAP integration для внешних пользователей
-- **MFA**: OTP (TOTP) обязателен для всех пользователей
-- **Identity Brokering**: Яндекс ID OAuth 2.0 интеграция
+| Сервис Compose | Назначение | Локальный доступ |
+| --- | --- | --- |
+| `frontend` | Интерфейс React и TypeScript для входа и скачивания отчётов с cookie сессии. | [localhost:3000](http://localhost:3000) |
+| `bionicpro-auth` | Сервис FastAPI. Обменивает код авторизации с PKCE на токены, обновляет их и управляет серверными сессиями. | `http://localhost:8000` |
+| `keycloak` | Провайдер OIDC для realm `reports-realm` и клиента `reports-frontend`. Поддерживает PKCE, TOTP, федерацию с LDAP и вход через Яндекс ID. | [Консоль администратора](http://localhost:8080/admin) |
+| `keycloak_db` | PostgreSQL для данных Keycloak. | `localhost:5433` |
+| `openldap` | Каталог пользователей и групп представительств. | LDAP `389`, LDAPS `636` |
+| `redis` | Хранит сессии и токены `bionicpro-auth`, а также кеш каталога публикаций отчётов. | `localhost:6390` |
 
 **Примечание**: Стандартный Keycloak OIDC провайдер не подходит для Яндекс OAuth, т.к. принудительно добавляет `openid` scope, который Яндекс не поддерживает. Используется кастомный образ [keycloak-russian-providers](https://github.com/playa-ru/keycloak-russian-providers) с нативным провайдером для Яндекса.
 
-### 2. OpenLDAP
-LDAP сервер для хранения пользователей и групп представительства.
+LDAP использует базовый DN `dc=example,dc=com` с ветками `ou=People` для пользователей и `ou=Groups` для групп. Для администрирования учебного каталога используйте DN `cn=admin,dc=example,dc=com` и `LDAP_ADMIN_PASSWORD` из `docker-compose.yaml`.
 
-- **Port**: 389 (LDAP), 636 (LDAPS)
-- **Base DN**: `dc=example,dc=com`
-- **Admin DN**: `cn=admin,dc=example,dc=com`
-- **Admin Password**: `admin`
-- **Structure**:
-  - `ou=People` - пользователи
-  - `ou=Groups` - группы/роли
+Маршруты `bionicpro-auth` включают `GET /auth/health` для проверки сервиса, `POST /auth/callback` для обмена кода, `GET /auth/me` для проверки сессии и `POST /auth/logout` для выхода.
 
-### 3. bionicpro-auth
-FastAPI сервис для управления аутентификацией и сессиями.
+### Сервисы профиля `reports`
 
-- **URL**: http://localhost:8000
-- **Endpoints**:
-  - `GET /auth/health` - health check
-  - `POST /auth/callback` - OAuth callback (PKCE)
-  - `GET /auth/me` - текущий пользователь
-  - `POST /auth/logout` - выход
+| Сервис Compose | Назначение | Локальный доступ |
+| --- | --- | --- |
+| `crm_db` | PostgreSQL с клиентами CRM и привязками учебных аккаунтов. Источник изменений для Debezium. | Внутри Compose |
+| `kafka-connect` | Запускает коннектор Debezium PostgreSQL, который передаёт изменения ID клиентов в Kafka. | Внутри Compose |
+| `kafka` | Хранит поток событий CRM и позиции Kafka Connect. | Внутри Compose |
+| `olap_db` | ClickHouse с исходной телеметрией, репликой ID клиентов, витриной отчётов и журналом публикаций. | Внутри Compose |
+| `airflow` | Готовит и публикует суточные версии отчётов по данным ClickHouse. | [localhost:8081](http://localhost:8081) |
+| `airflow_db` | PostgreSQL для метаданных и истории запусков Airflow. | Внутри Compose |
+| `bionicpro-reports` | Проверяет принадлежность отчёта клиенту, ищет готовый PDF в S3 и при необходимости формирует его по данным витрины. Возвращает URL для скачивания. | [OpenAPI](http://localhost:8001/docs) |
+| `minio` | Закрытое S3-совместимое хранилище PDF. | [Консоль MinIO](http://localhost:9001) |
+| `reports-cdn` | Nginx для скачивания PDF. Кеширует файлы из MinIO и проверяет права доступа при каждом запросе. | `http://localhost:8082` по ссылке из API |
 
-### 4. Redis
-Хранилище для сессий с автоматическим TTL.
-
-- **Port**: 6390 (внешний)
-- **TTL**: session = 1 час, access_token = 2 мин
-
-### 5. Frontend
-React приложение с TypeScript.
-
-- **URL**: http://localhost:3000
-- **Аутентификация**: PKCE flow через bionicpro-auth
-- **Tokens**: НЕ хранятся во фронтенде
+При запуске `reports-cdc-setup` настраивает CDC и витрину, `reports-demo-setup` готовит права API и привязки учебных аккаунтов, а `reports-s3-setup` создаёт бакет для отчётов и настраивает доступ к нему.
 
 ## Быстрый старт
 
@@ -100,7 +60,7 @@ git clone <repository-url>
 cd architecture-bionicpro
 ```
 
-Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и сервисами аутентификации запустятся API отчётов, Airflow, его база метаданных, CRM DB, ClickHouse, MinIO и Nginx для скачивания PDF.
+Чтобы запустить весь проект одной командой, включите профиль `reports`. Вместе с фронтендом и аутентификацией запустятся API отчётов, Airflow, PostgreSQL, ClickHouse, Kafka, Debezium, MinIO и Nginx для скачивания PDF.
 
 ```bash
 docker compose --profile reports up -d --build
@@ -119,6 +79,8 @@ docker compose up -d --build airflow
 ```
 
 Интерфейс Airflow доступен на `http://localhost:8081`. Загрузка учебной телеметрии и проверка витрины описаны в [инструкции по подготовке отчётов](airflow/README.md).
+
+Debezium переносит изменения идентификаторов клиентов из CRM в ClickHouse через Kafka. Airflow строит отчёты по этой реплике. [Схема CDC и команды проверки](debezium/README.md).
 
 API отчётов доступен на `http://localhost:8001/reports`, OpenAPI — на `http://localhost:8001/docs`. API возвращает ссылку на PDF в Nginx (`http://localhost:8082`). MinIO хранит файлы во внутренней сети Compose. При запуске профиля `reports` сервис `reports-demo-setup` автоматически связывает учебные аккаунты Keycloak и LDAP с данными CRM. [Инструкция по API отчётов и кешированию](bionicpro-reports/README.md).
 

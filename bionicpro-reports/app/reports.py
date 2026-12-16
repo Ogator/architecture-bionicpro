@@ -131,8 +131,9 @@ def load_report(
         """
         SELECT day, prosthesis_type, muscle_group, signal_count,
                total_signal_duration, avg_signal_frequency, avg_signal_amplitude
-        FROM prosthesis_report_daily
+        FROM prosthesis_report_cdc_daily
         WHERE customer_id = {customer_id:UInt32}
+          AND matched = 1
           AND day BETWEEN {first_day:Date} AND {last_day:Date}
           AND (day, version_id) IN (
               SELECT arrayJoin({versions:Array(Tuple(Date, UUID))})

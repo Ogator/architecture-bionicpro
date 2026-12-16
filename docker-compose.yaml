@@ -97,6 +97,7 @@ services:
   crm_db:
     image: postgres:14
     profiles: [reports]
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=1024MB"]
     environment:
       POSTGRES_DB: crm_db
       POSTGRES_USER: crm_admin
@@ -105,7 +106,7 @@ services:
       - ./crm-db:/docker-entrypoint-initdb.d:ro
       - reports-crm-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "PGPASSWORD=crm_reports_local psql -h 127.0.0.1 -U crm_reports -d crm_db -Atqc 'SELECT id FROM public.customers LIMIT 1'"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U crm_admin -d crm_db"]
       interval: 3s
       timeout: 5s
       retries: 20
@@ -144,6 +145,67 @@ services:
       timeout: 5s
       retries: 20
 
+  kafka:
+    image: apache/kafka:3.9.0
+    profiles: [reports]
+    environment:
+      CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - reports-kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-connect:
+    image: quay.io/debezium/connect:3.2@sha256:bb7a4e3e44afe245fbb5b84b2acb3d8f29cceb9d6ab97d84d32311c7b167126c
+    profiles: [reports]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: bionicpro-connect
+      CONFIG_STORAGE_TOPIC: bionicpro.connect.configs
+      OFFSET_STORAGE_TOPIC: bionicpro.connect.offsets
+      STATUS_STORAGE_TOPIC: bionicpro.connect.status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  reports-cdc-setup:
+    build: ./bionicpro-reports
+    profiles: [reports]
+    command: ["python", "/opt/cdc/setup.py"]
+    environment:
+      CDC_CRM_DSN: postgresql://crm_admin:crm_admin_local@crm_db:5432/crm_db
+      CDC_CLICKHOUSE_DSN: http://reporting_admin:reporting_admin_local@olap_db:8123/reports
+    volumes:
+      - ./debezium:/opt/cdc:ro
+      - ./olap-db/crm-cdc.sql:/opt/clickhouse-crm-cdc.sql:ro
+    depends_on:
+      kafka-connect:
+        condition: service_started
+      crm_db:
+        condition: service_healthy
+      olap_db:
+        condition: service_healthy
+
   reports-demo-setup:
     build: ./bionicpro-reports
     profiles: [reports]
@@ -165,10 +227,8 @@ services:
         condition: service_started
       openldap:
         condition: service_started
-      crm_db:
-        condition: service_healthy
-      olap_db:
-        condition: service_healthy
+      reports-cdc-setup:
+        condition: service_completed_successfully
 
   minio:
     image: &minio-image cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
@@ -245,7 +305,6 @@ services:
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
       AIRFLOW__CORE__DEFAULT_TIMEZONE: UTC
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow_metadata_local@airflow_db:5432/airflow
-      AIRFLOW_CONN_REPORTS_CRM: postgresql://crm_reports:crm_reports_local@crm_db:5432/crm_db
       AIRFLOW_CONN_REPORTS_CLICKHOUSE: http://reports_etl:reports_etl_local@olap_db:8123/reports
       REPORTS_REDIS_URL: *reports-redis-url
     ports:
@@ -256,10 +315,8 @@ services:
     depends_on:
       redis:
         condition: service_started
-      crm_db:
-        condition: service_healthy
-      olap_db:
-        condition: service_healthy
+      reports-cdc-setup:
+        condition: service_completed_successfully
       airflow_db:
         condition: service_healthy
 
@@ -269,6 +326,7 @@ volumes:
   ldap-config:
   reports-crm-data:
   reports-olap-data:
+  reports-kafka-data:
   reports-airflow-data:
   reports-airflow-metadata:
   reports-s3-data:

@@ -170,7 +170,9 @@ class ReportAccessTests(TestCase):
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
                 self.assertEqual(self.crm.execute.call_args.args[1], (ISSUER, subject))
                 (sql,) = self.clickhouse.query.call_args.args
+                self.assertIn("FROM prosthesis_report_cdc_daily", sql)
                 self.assertIn("WHERE customer_id = {customer_id:UInt32}", sql)
+                self.assertIn("AND matched = 1", sql)
                 self.assertEqual(
                     self.clickhouse.query.call_args.kwargs["parameters"]["customer_id"],
                     customer_id,
